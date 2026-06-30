@@ -1,0 +1,400 @@
+=========================================================
+ERD FINAL (GOOGLE SHEETS via GAS) - REVISI v2
+SISTEM INVENTORI SPAREPART + MANAJEMEN USER & HAK AKSES
++ FITUR LAMPIRAN GAMBAR BUKTI TRANSAKSI
+=========================================================
+
+ENTITAS: roles
+-----------------------------------------
+PK  id              STRING   -- contoh: "role-001"
+    nama_role       STRING   -- Admin, Staff Gudang, Staff Kasir
+    deskripsi       STRING (opsional)
+    created_at      STRING   -- "YYYY-MM-DD HH:mm:ss"
+    updated_at      STRING
+
+ENTITAS: menus
+-----------------------------------------
+PK  id              STRING   -- contoh: "menu-001"
+    nama_menu       STRING   -- Dashboard, Barang Masuk, Proses
+                              -- Pengecatan, Barang Keluar,
+                              -- Stok Barang, Laporan,
+                              -- Manajemen User, Hak Akses
+    slug            STRING   -- dashboard, barang-masuk, dst
+    icon            STRING (opsional)
+    urutan          NUMBER   -- urutan tampilan sidebar
+    created_at      STRING
+    updated_at      STRING
+
+ENTITAS: role_menu_permissions
+-----------------------------------------
+PK  id              STRING   -- contoh: "rmp-001"
+FK  role_id         STRING  -> roles.id
+FK  menu_id         STRING  -> menus.id
+    can_view        BOOLEAN  DEFAULT false
+    can_create      BOOLEAN  DEFAULT false
+    can_edit        BOOLEAN  DEFAULT false
+    can_delete      BOOLEAN  DEFAULT false
+    can_export      BOOLEAN  DEFAULT false  -- khusus Laporan
+    created_at      STRING
+    updated_at      STRING
+
+ENTITAS: users
+-----------------------------------------
+PK  id              STRING   -- contoh: "u-001"
+    nama            STRING
+    username        STRING   -- unique, divalidasi manual di GAS
+    password        STRING   -- hash, bukan plain text
+FK  role_id         STRING  -> roles.id
+    status          STRING   -- "aktif" / "nonaktif"
+                              -- (whitelist value, validasi GAS)
+    last_login      STRING (nullable)  -- "YYYY-MM-DD HH:mm:ss"
+    created_at      STRING
+    updated_at      STRING
+
+ENTITAS: kategori
+-----------------------------------------
+PK  id              STRING   -- contoh: "kat-001"
+    nama_kategori   STRING   -- body, mesin, kelistrikan,
+                              -- aksesoris, lainnya
+    created_at      STRING
+    updated_at      STRING
+
+ENTITAS: sparepart
+-----------------------------------------
+PK  id              STRING   -- contoh: "sp-001"
+    kode_barang     STRING   -- "b001", "b002", dst (unique)
+    nama_sparepart  STRING
+FK  kategori_id     STRING  -> kategori.id
+    satuan          STRING   -- pcs
+    harga_beli      NUMBER
+    harga_jual      NUMBER
+    stok_total      NUMBER   DEFAULT 0
+    stok_belum_dicat  NUMBER DEFAULT 0
+    stok_sedang_dicat NUMBER DEFAULT 0
+    stok_siap_jual  NUMBER   DEFAULT 0
+    foto_drive_url  STRING (nullable)  -- link foto di Drive
+    created_at      STRING
+    updated_at      STRING
+
+ENTITAS: supplier
+-----------------------------------------
+PK  id              STRING   -- contoh: "sup-001"
+    nama_supplier   STRING
+    kontak          STRING (opsional)
+    created_at      STRING
+    updated_at      STRING
+
+ENTITAS: pelanggan
+-----------------------------------------
+PK  id              STRING   -- contoh: "plg-001"
+    nama_pelanggan  STRING
+    kontak          STRING (opsional)
+    created_at      STRING
+    updated_at      STRING
+
+ENTITAS: barang_masuk
+-----------------------------------------
+PK  id              STRING   -- contoh: "bm-001"
+FK  sparepart_id    STRING  -> sparepart.id
+FK  supplier_id     STRING  -> supplier.id
+FK  user_id         STRING  -> users.id
+    tanggal_masuk   STRING   -- "YYYY-MM-DD"
+    jumlah          NUMBER
+    harga_beli_unit NUMBER
+    total_harga     NUMBER   -- jumlah * harga_beli_unit
+    keterangan      STRING (opsional)
+    created_at      STRING
+    updated_at      STRING
+
+ENTITAS: proses_pengecatan
+-----------------------------------------
+PK  id              STRING   -- contoh: "pp-001"
+FK  sparepart_id    STRING  -> sparepart.id
+FK  user_id         STRING  -> users.id
+    jumlah          NUMBER
+    warna_cat       STRING
+    status          STRING   -- "Belum Dicat" / "Sedang Diproses"
+                              -- / "Sudah Dicat"
+                              -- (whitelist value, validasi GAS)
+    tanggal_mulai   STRING   -- "YYYY-MM-DD"
+    tanggal_selesai STRING (nullable)  -- "YYYY-MM-DD"
+    keterangan      STRING (opsional)
+    created_at      STRING
+    updated_at      STRING
+
+ENTITAS: barang_keluar
+-----------------------------------------
+PK  id              STRING   -- contoh: "bk-001"
+FK  sparepart_id    STRING  -> sparepart.id
+FK  pelanggan_id    STRING  -> pelanggan.id
+FK  user_id         STRING  -> users.id
+    tanggal_keluar  STRING   -- "YYYY-MM-DD"
+    jumlah          NUMBER
+    harga_jual_unit NUMBER
+    total_harga     NUMBER   -- jumlah * harga_jual_unit
+    keterangan      STRING (opsional)
+    created_at      STRING
+    updated_at      STRING
+
+ENTITAS: lampiran (TAMBAHAN, bukti foto/dokumen transaksi)
+-----------------------------------------
+-- Polymorphic reference: 1 sheet menampung lampiran dari
+-- semua modul transaksi + sparepart.
+-- ref_type menentukan modul asal, ref_id menunjuk ke ID record.
+PK  id              STRING   -- contoh: "lamp-001"
+    ref_type        STRING   -- "barang_masuk" / "pengecatan" /
+                              -- "barang_keluar" / "sparepart"
+                              -- (whitelist value, validasi GAS)
+    ref_id          STRING   -- ID record terkait (sesuai ref_type)
+                              -- misal: bm-001, pp-001, bk-001, sp-001
+    file_id         STRING   -- Google Drive file ID
+                              -- (dipakai untuk delete file dari Drive)
+    file_url        STRING   -- URL view file di Google Drive
+                              -- (Anyone with link - Viewer)
+    file_name       STRING   -- nama file asli (misal: nota.jpg)
+    mime_type       STRING   -- "image/jpeg", "image/png",
+                              -- "application/pdf", dst
+    ukuran_bytes    NUMBER (opsional)  -- ukuran file dalam bytes
+    keterangan      STRING (opsional)  -- deskripsi lampiran
+                              -- misal: "Nota supplier",
+                              -- "Foto hasil pengecatan depan"
+FK  uploaded_by     STRING  -> users.id  -- siapa yang upload
+    created_at      STRING   -- "YYYY-MM-DD HH:mm:ss"
+    -- Tidak ada updated_at: lampiran bersifat immutable
+    -- (upload atau delete, tidak ada edit)
+
+ENTITAS: error_logs (TAMBAHAN, untuk debugging GAS)
+-----------------------------------------
+PK  id              STRING   -- contoh: "log-001"
+    timestamp       STRING   -- "YYYY-MM-DD HH:mm:ss"
+    action           STRING   -- nama action yg gagal
+    error_message    STRING
+    payload_snapshot STRING   -- JSON.stringify dari payload
+
+=========================================================
+RELASI ANTAR ENTITAS
+=========================================================
+roles           (1) ----- (N) users
+roles           (1) ----- (N) role_menu_permissions
+menus           (1) ----- (N) role_menu_permissions
+
+kategori        (1) ----- (N) sparepart
+
+supplier        (1) ----- (N) barang_masuk
+sparepart       (1) ----- (N) barang_masuk
+users           (1) ----- (N) barang_masuk
+
+sparepart       (1) ----- (N) proses_pengecatan
+users           (1) ----- (N) proses_pengecatan
+
+sparepart       (1) ----- (N) barang_keluar
+pelanggan       (1) ----- (N) barang_keluar
+users           (1) ----- (N) barang_keluar
+
+-- Relasi lampiran (polymorphic, tidak ada FK constraint asli):
+barang_masuk    (1) ----- (N) lampiran  [via ref_type='barang_masuk']
+proses_pengecatan(1)------ (N) lampiran  [via ref_type='pengecatan']
+barang_keluar   (1) ----- (N) lampiran  [via ref_type='barang_keluar']
+sparepart       (1) ----- (N) lampiran  [via ref_type='sparepart']
+users           (1) ----- (N) lampiran  [via uploaded_by]
+
+CATATAN: Seluruh relasi di atas TIDAK di-enforce otomatis oleh
+Google Sheets (tidak ada FK constraint asli). Validasi relasi
+(misal: cek id terkait benar-benar ada, atau cek tidak ada
+data anak sebelum hapus data induk) WAJIB dilakukan manual
+di kode Google Apps Script.
+
+=========================================================
+CATATAN LOGIKA BISNIS - INVENTORI
+=========================================================
+1. Saat barang_masuk dicatat:
+   - sparepart.stok_total += jumlah
+   - sparepart.stok_belum_dicat += jumlah
+
+2. Saat proses_pengecatan dibuat/diupdate status:
+   - status "Sedang Diproses": pindahkan jumlah dari
+     stok_belum_dicat -> stok_sedang_dicat
+   - status "Sudah Dicat": pindahkan jumlah dari
+     stok_sedang_dicat -> stok_siap_jual
+
+3. Saat barang_keluar dicatat:
+   - sparepart.stok_siap_jual -= jumlah
+   - sparepart.stok_total -= jumlah
+
+4. Laporan (menu Laporan) adalah hasil agregasi/query dari
+   sheet barang_masuk & barang_keluar berdasarkan rentang
+   tanggal (tidak perlu sheet baru):
+   - Total Pembelian = SUM(barang_masuk.total_harga)
+   - Total Penjualan = SUM(barang_keluar.total_harga)
+   - Laba Kotor = Total Penjualan - Total Pembelian
+
+5. Update stok (poin 1-3) WAJIB dibungkus dengan
+   LockService.getScriptLock() di GAS agar tidak terjadi
+   race condition saat ada beberapa request bersamaan.
+
+=========================================================
+CATATAN LOGIKA BISNIS - HAK AKSES
+=========================================================
+1. Saat user login:
+   - Sistem mengambil role_id milik user
+   - Sistem mengambil seluruh role_menu_permissions
+     berdasarkan role_id tersebut
+   - Sidebar/menu yang muncul hanya menu dengan can_view=true
+   - Tombol Tambah/Edit/Hapus/Export ditampilkan sesuai
+     can_create/can_edit/can_delete/can_export
+
+2. CRUD Manajemen User (menu "Manajemen User"):
+   - READ: tabel list user (Nama, Username, Role, Status, Aksi)
+   - CREATE: modal popup tambah user (Nama, Username, Password,
+     Pilih Role dropdown, Status aktif/nonaktif)
+   - UPDATE: modal popup edit user (password opsional diisi ulang)
+   - DELETE: hapus / nonaktifkan user
+
+3. CRUD Manajemen Role & Hak Akses (menu "Hak Akses"):
+   - READ: tabel matrix Role x Menu dengan checkbox (View,
+     Create, Edit, Delete, Export)
+   - CREATE: tambah role baru (nama_role, deskripsi)
+   - UPDATE: edit checkbox permission per role per menu
+   - DELETE: hapus role (validasi: tidak ada user yang
+     memakai role tsb, cek manual di GAS sebelum hapus)
+
+4. Default role disarankan:
+   - Admin         : akses penuh semua menu (CRUD + export)
+   - Staff Gudang   : akses Barang Masuk, Proses Pengecatan,
+                      Stok Barang (view & create saja)
+   - Staff Kasir    : akses Barang Keluar, Stok Barang (view saja)
+
+=========================================================
+DAFTAR SHEET (TAB) DALAM 1 FILE GOOGLE SPREADSHEET
+=========================================================
+1. roles
+2. menus
+3. role_menu_permissions
+4. users
+5. kategori
+6. sparepart
+7. supplier
+8. pelanggan
+9. barang_masuk
+10. proses_pengecatan
+11. barang_keluar
+12. lampiran          <-- BARU (v2): bukti foto/dokumen transaksi
+13. error_logs
+
+=========================================
+CATATAN PENYESUAIAN ERD UNTUK GOOGLE SHEETS (via GAS)
+=========================================
+
+1. PRIMARY KEY (PK id INT)
+-----------------------------------------
+- Spreadsheet tidak punya AUTO_INCREMENT asli.
+- id sebaiknya diubah dari INT murni menjadi STRING,
+  di-generate manual di GAS, contoh:
+    Utilities.getUuid()  -> "550e8400-e29b-41d4..."
+  atau prefix custom:
+    "u-001", "sp-001", "bm-001", dst (lebih mudah dibaca)
+- PENYESUAIAN: tipe PK di ERD -> STRING (bukan INT)
+
+2. FOREIGN KEY (FK)
+-----------------------------------------
+- Spreadsheet TIDAK punya relational constraint (tidak ada
+  enforce FK otomatis, tidak ada cascade delete otomatis).
+- Relasi FK tetap dicatat di ERD sbg referensi desain, tapi
+  validasi & "join" data dilakukan manual di kode GAS
+  (lookup id di sheet lain saat read/write).
+- Konsekuensi: jika user hapus data master (misal kategori),
+  GAS HARUS cek dulu apakah masih dipakai di sparepart sebelum
+  mengizinkan delete (manual referential integrity check).
+
+3. TIPE DATA DATETIME / DATE
+-----------------------------------------
+- Google Sheets cenderung auto-format cell jadi Date object
+  saat menerima string tanggal, kadang menimbulkan masalah
+  format (locale, timezone).
+- PENYESUAIAN: simpan tanggal sbg STRING format konsisten
+  "YYYY-MM-DD" (untuk DATE) dan "YYYY-MM-DD HH:mm:ss"
+  (untuk DATETIME created_at/updated_at), bukan sbg native
+  Date type, supaya tidak auto-convert tidak konsisten.
+- Parsing ke Date object dilakukan di level kode (GAS/Next.js)
+  saat dibutuhkan untuk filter/kalkulasi.
+
+4. TIPE DATA DECIMAL
+-----------------------------------------
+- Google Sheets tidak punya tipe DECIMAL(15,2) presisi seperti
+  SQL, semua angka disimpan sbg Number (floating point).
+- PENYESUAIAN: harga_beli, harga_jual, total_harga, dll tetap
+  disimpan sbg Number biasa, namun pembulatan/format Rupiah
+  (Rp xxx.xxx) dilakukan di level tampilan (frontend), bukan
+  di database.
+- Untuk hindari floating point error saat kalkulasi total,
+  sebaiknya simpan dalam satuan rupiah utuh (bukan desimal),
+  karena Rupiah umumnya tidak pakai sen.
+
+5. TIPE DATA ENUM
+-----------------------------------------
+- Google Sheets tidak punya tipe ENUM native.
+- PENYESUAIAN: kolom seperti
+    users.role            ENUM('admin','staff')
+    proses_pengecatan.status  ENUM('Belum Dicat',
+                                    'Sedang Diproses',
+                                    'Sudah Dicat')
+    users.status           ENUM('aktif','nonaktif')
+  tetap disimpan sbg STRING biasa, namun validasi pilihan
+  yang diperbolehkan (whitelist) WAJIB dilakukan di kode GAS
+  (reject jika value di luar daftar yang diizinkan), bukan
+  mengandalkan constraint database seperti SQL ENUM.
+
+6. KOLOM TAMBAHAN (HASIL DISKUSI SEBELUMNYA)
+-----------------------------------------
+- users.role (ENUM lama) sebaiknya diganti relasi FK ke
+  roles.id (sudah dibahas di ERD hak akses), karena role kini
+  dinamis (bisa ditambah lewat menu Hak Akses), bukan ENUM tetap.
+- sparepart perlu tambahan kolom foto_drive_url (STRING,
+  nullable) untuk menyimpan link foto hasil upload ke
+  Google Drive.
+
+7. RELASI (1)-----(N): TIDAK BERUBAH
+-----------------------------------------
+- Seluruh relasi 1-to-many pada ERD sebelumnya tetap valid
+  secara konsep, hanya cara enforce-nya yang manual (di kode),
+  bukan otomatis (di level database).
+
+8. SHEET TAMBAHAN YANG DISARANKAN (di luar ERD inti)
+-----------------------------------------
+- error_logs   : mencatat exception saat eksekusi GAS, untuk
+                 debugging (id, timestamp, action, error_message,
+                 payload_snapshot)
+- (opsional) activity_logs : audit trail siapa melakukan
+                 create/update/delete pada data apa & kapan
+
+9. CATATAN DESAIN LAMPIRAN (v2)
+-----------------------------------------
+- Pola POLYMORPHIC REFERENCE dipilih karena:
+  a. 1 sheet = 1 tempat kelola semua lampiran (DRY)
+  b. Bisa multiple file per record transaksi
+  c. Metadata per file: siapa upload, keterangan, ukuran
+  d. file_id Drive tersimpan -> bisa auto-delete dari Drive
+     saat record induk dihapus (cascade manual di GAS)
+
+- REF_TYPE whitelist (validasi wajib di GAS):
+  "barang_masuk" | "pengecatan" | "barang_keluar" | "sparepart"
+
+- BATAS UPLOAD yang DISARANKAN:
+  - Max ukuran per file: 5 MB (validasi di frontend & GAS)
+  - Max jumlah lampiran per record: 5 file
+  - Format yang diizinkan: image/jpeg, image/png, image/webp,
+    application/pdf
+
+- FOLDER DRIVE untuk lampiran (subfolder di dalam root folder):
+  /lampiran-barang-masuk   -> bukti nota/faktur pembelian
+  /lampiran-pengecatan     -> foto proses & hasil pengecatan
+  /lampiran-barang-keluar  -> bukti nota/tanda terima penjualan
+  (foto sparepart tetap di /foto-sparepart)
+
+- CASCADE DELETE (manual di GAS):
+  Saat record induk dihapus (misal barang_masuk dihapus),
+  GAS WAJIB:
+  1. Query semua lampiran dengan ref_type+ref_id terkait
+  2. Untuk setiap lampiran: DriveApp trash file_id
+  3. Delete baris dari sheet lampiran
+  Ini memastikan tidak ada orphan file di Drive.

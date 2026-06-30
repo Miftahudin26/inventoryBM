@@ -1,0 +1,17 @@
+node_modules
+.next
+.env*
+*.md
+*.txt
+package.json
+package-lock.json
+tsconfig.json
+next.config.*
+tailwind.config.*
+postcss.config.*
+app/
+components/
+lib/
+types/
+middleware.ts
+public/
