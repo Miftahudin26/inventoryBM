@@ -1,0 +1,51 @@
+=========================================================
+DOKUMEN MITIGASI & REALISASI PERFORMA SISTEM (Sprint 4)
+(Next.js + Google Sheets via GAS Backend)
+=========================================================
+
+Sistem telah dioptimalkan untuk menyeimbangkan keterbatasan performa Google Sheets dan Apps Script (latency, cold start, limit kuota) dengan antarmuka frontend yang instan, responsif, dan ramah offline.
+
+Berikut adalah realisasi strategi performa yang telah diimplementasikan:
+
+1. FRONTEND CACHING & SWR PATTERN
+---------------------------------------------------------
+Kami mengintegrasikan React Query (TanStack Query) sebagai cache layer utama untuk menghindari pemanggilan API GAS berulang:
+- **Master Data (Kategori, Sparepart, Supplier, Pelanggan)**:
+  - Cache diatur dengan `staleTime: 5 menit`. Navigasi antar halaman tidak memicu fetch ulang.
+- **Transaksi (Barang Masuk, Barang Keluar, Pengecatan)**:
+  - Cache diatur dengan `staleTime: 30 detik`. Navigasi tab tidak memicu loading screen.
+- **Dashboard & Laporan**:
+  - Cache diatur dengan `staleTime: 1 menit`.
+- **Invalidasi Tertarget**:
+  - Setelah aksi POST atau DELETE (VOID) berhasil, system hanya meng-invalidate cache key spesifik yang terdampak (misalnya: `[sparepartsKey, transactionsKey]`), bukan mereset seluruh cache aplikasi.
+
+2. OPTIMISTIC UI UPDATES
+---------------------------------------------------------
+Untuk memberikan sensasi instan kepada pengguna saat koneksi lambat, mutations dilengkapi dengan optimistic updates:
+- **Barang Masuk & Keluar**:
+  - Saat transaksi disubmit/dihapus, data langsung dimasukkan/dikeluarkan dari state lokal `queryClient` secara instan sebelum request HTTP selesai.
+  - State stok pada list sparepart langsung disesuaikan secara lokal (misal: stok siap jual bertambah atau berkurang).
+- **Proses Pengecatan**:
+  - Transisi dari Sedang Diproses ke Selesai atau pembatalan pengecatan langsung mengubah badge status dan mengurangi/menambah stok lokal seketika.
+- **Rollback Otomatis**:
+  - Jika terjadi error pada jaringan atau validasi backend, system secara otomatis mendeteksi error tersebut, mengembalikan state cache ke nilai snapshot sebelum mutasi, dan menampilkan notifikasi kesalahan yang jelas menggunakan SweetAlert2.
+
+3. OFFLINE CAPABILITY & BACKGROUND SYNC
+---------------------------------------------------------
+Sinyal lemah atau putus-putus di dalam area gudang ditangani dengan sistem antrean offline:
+- **Sync Coordinator (`syncCoordinator.ts`)**:
+  - Mendeteksi status koneksi internet secara dinamis (`navigator.onLine`).
+  - Menyimpan antrean mutasi (POST/DELETE) yang gagal dikirim saat offline ke dalam queue.
+  - Melakukan sinkronisasi otomatis di latar belakang begitu koneksi internet pulih.
+- **Indikator Status**:
+  - Indikator visual di header (titik warna hijau/kuning) menunjukkan status sinkronisasi aktif dan jumlah transaksi tertunda.
+
+4. IDEMPOTENSI & INTEGRITAS ATOMIK (BACKEND)
+---------------------------------------------------------
+- **request_id (UUID)**:
+  - Setiap request pembuatan data baru di frontend melampirkan UUID unik (`request_id`).
+  - Backend GAS memeriksa duplikasi `request_id` sebelum memproses. Jika request yang sama dikirim ulang karena masalah jaringan, backend hanya mengembalikan record yang sudah pernah dibuat tanpa menulis baris baru (mencegah duplikasi stok).
+- **LockService (GAS)**:
+  - Seluruh operasi penulisan data stok di GAS dibungkus dengan `LockService.getScriptLock()` dengan waktu tunggu maksimal 15 detik. Ini memastikan perubahan stok bersifat serial (thread-safe) dan mencegah race condition pada multi-user.
+- **Audit Pergerakan Stok**:
+  - Pengecekan formula `checkInventoryIntegrity` dapat dipicu kapan saja oleh admin untuk memastikan tidak ada divergence antara total stok sparepart dan jumlahan stok parsial.

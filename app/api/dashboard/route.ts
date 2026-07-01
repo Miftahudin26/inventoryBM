@@ -20,6 +20,8 @@ export async function GET(request: NextRequest) {
       barangMasukTerbaru: 'dashboard.barangMasukTerbaru',
       barangKeluarTerbaru: 'dashboard.barangKeluarTerbaru',
       stokRendah: 'dashboard.stokRendah',
+      recentActivity: 'dashboard.recentActivity',   // Sprint 4
+      pendingQueue: 'dashboard.pendingQueue',        // Sprint 4
     };
 
     const action = actionMap[type];

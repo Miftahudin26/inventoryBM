@@ -16,10 +16,18 @@ export async function GET(request: NextRequest) {
     const to = searchParams.get('to') || undefined;
 
     const actionMap: Record<string, string> = {
-      summary: 'laporan.summary',
-      barangMasuk: 'laporan.barangMasuk',
-      barangKeluar: 'laporan.barangKeluar',
-      stokBarang: 'laporan.stokBarang',
+      summary:           'laporan.summary',
+      barangMasuk:       'laporan.barangMasuk',
+      barangKeluar:      'laporan.barangKeluar',
+      stokBarang:        'laporan.stokBarang',
+      // Sprint 4: Analytics
+      kpi:               'laporan.kpi',
+      trendTransaksi:    'laporan.trendTransaksi',
+      topSparepart:      'laporan.topSparepart',
+      topSupplier:       'laporan.topSupplier',
+      topCustomer:       'laporan.topCustomer',
+      inventoryValue:    'laporan.inventoryValue',
+      komposisiKategori: 'laporan.komposisiKategori',
     };
 
     const action = actionMap[type];
@@ -43,8 +51,28 @@ export async function POST(request: NextRequest) {
   }
   try {
     const body = await request.json();
-    const data = await callGAS('laporan.export', body);
-    return NextResponse.json({ success: true, data });
+    const resData = (await callGAS('laporan.export', body)) as {
+      base64?: string;
+      type?: string;
+      file_name?: string;
+      mime_type?: string;
+    };
+    
+    if (resData && resData.base64) {
+      const buffer = Buffer.from(resData.base64, 'base64');
+      const ext = resData.type === 'excel' ? '.xlsx' : '.pdf';
+      const filename = resData.file_name + ext;
+      return new NextResponse(buffer, {
+        headers: {
+          'Content-Type': resData.mime_type || 'application/octet-stream',
+          'Content-Disposition': `attachment; filename="${filename}"`,
+          // Biarkan client membaca nama file dari header jika diperlukan
+          'Access-Control-Expose-Headers': 'Content-Disposition',
+        },
+      });
+    }
+    
+    return NextResponse.json({ success: false, message: 'Gagal mengekspor laporan: data kosong dari server.' }, { status: 500 });
   } catch (err) {
     return NextResponse.json({ success: false, message: String(err) }, { status: 500 });
   }

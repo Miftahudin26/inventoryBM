@@ -1,7 +1,7 @@
 =========================================================
-PRD (PRODUCT REQUIREMENTS DOCUMENT) - REVISI v2
+PRD (PRODUCT REQUIREMENTS DOCUMENT) - REVISI v4 (Sprint 4 - Architectural Refinement)
 SISTEM INVENTORI SPAREPART
-+ FITUR LAMPIRAN GAMBAR BUKTI TRANSAKSI
++ FITUR LAMPIRAN GAMBAR BUKTI TRANSAKSI & AUDIT TRAIL LOG
 =========================================================
 
 1. OVERVIEW PROYEK
@@ -16,25 +16,15 @@ Target User     : Admin, Staff Gudang, Staff Kasir
 TECH STACK
 ---------------------------------------------------------
 Frontend        : Next.js (App Router), React, TailwindCSS
-Backend (BFF)   : Next.js API Routes / Route Handlers
-                  -> berfungsi sbg proxy/orchestrator, bukan
-                  pengakses langsung Sheets/Drive
-Backend (Core)  : Google Apps Script (Web App), berisi seluruh
-                  logic CRUD ke Spreadsheet & Drive, di-deploy
-                  sebagai endpoint doGet/doPost
-Database        : Google Spreadsheet (diakses via Apps Script,
-                  bukan via Sheets API langsung dari Next.js)
-Storage File    : Google Drive (diakses via Apps Script,
-                  bukan via Drive API langsung dari Next.js)
-Auth            : Custom Auth (session/JWT di sisi Next.js),
-                  validasi kredensial dilakukan via request ke
-                  Apps Script endpoint khusus auth
-Hosting/Deploy  : Vercel (deploy mandiri, untuk Next.js saja)
+Backend (BFF)   : Next.js API Routes / Route Handlers (proxy/orchestrator)
+Backend (Core)  : Google Apps Script (Web App doPost/doGet)
+Database        : Google Spreadsheet (diakses via Apps Script)
+Storage File    : Google Drive (diakses via Apps Script)
+Auth            : Custom Auth (session/JWT di Next.js)
 GAS Deployment  : Google Apps Script "Deploy as Web App"
-                  (execute as: Me, access: Anyone/Anyone with link)
 
 
-2. ARSITEKTUR SISTEM (REVISI)
+2. ARSITEKTUR SISTEM & ENGINES
 =========================================================
 [ Browser/Client ]
         |
@@ -47,43 +37,21 @@ GAS Deployment  : Google Apps Script "Deploy as Web App"
         v
 [ Google Apps Script Web App (doPost/doGet) ]
         |
-        |--> SpreadsheetApp   (CRUD ke Google Spreadsheet)
-        |--> DriveApp         (upload/ambil file di Google Drive)
+        |--> InventoryMovementService (Single engine pengubah stok)
+        |--> InventoryLogService      (Audit trail pergerakan stok)
+        |--> AdminService             (Pemeriksaan integritas data & migrasi)
+        |--> SpreadsheetApp           (CRUD ke Google Spreadsheet)
+        |--> DriveApp                 (upload/ambil file di Google Drive)
         |
         v
-[ Google Spreadsheet ]  <-- "database"
-[ Google Drive Folder ] <-- "file storage"
-
-CATATAN ARSITEKTUR:
-- Apps Script bertindak sebagai "backend inti" yang punya akses
-  native & gratis ke SpreadsheetApp dan DriveApp tanpa perlu
-  setup service account/OAuth terpisah.
-- Next.js API Routes berfungsi sebagai BFF (Backend For Frontend)
-  yang meneruskan request dari client ke endpoint GAS, sekaligus
-  menangani hal yang TIDAK bisa/sebaiknya tidak dilakukan di GAS,
-  seperti: generate JWT, set httpOnly cookie, validasi session.
-- Komunikasi Next.js <-> GAS menggunakan HTTP request (fetch)
-  dengan format JSON, diamankan dengan shared secret/API key
-  custom (dikirim di header, divalidasi manual di GAS karena
-  GAS tidak mendukung header Authorization standar dgn baik,
-  alternatif: kirim secret sbg bagian dari body/query param).
-- Apps Script Web App URL & API key disimpan sebagai Environment
-  Variable di Vercel (GAS_WEB_APP_URL, GAS_API_SECRET), tidak
-  pernah diexpose ke client/browser.
-- Semua request ke GAS dilakukan dari SERVER SIDE Next.js
-  (Route Handlers), tidak pernah langsung dari client browser,
-  untuk menyembunyikan URL & secret GAS.
+[ Google Spreadsheet / Google Drive ]
 
 
 3. STRUKTUR "DATABASE" (GOOGLE SPREADSHEET)
 =========================================================
-(TIDAK BERUBAH dari versi sebelumnya - tetap 1 file Spreadsheet
-dengan sheet/tab berikut, hanya cara aksesnya yang beda)
-
 Sheet: users
 ---------------------------------------------------------
-id | nama | username | password_hash | role_id | status |
-last_login | created_at | updated_at
+id | nama | username | password_hash | role_id | status | last_login | created_at | updated_at
 
 Sheet: roles
 ---------------------------------------------------------
@@ -95,19 +63,21 @@ id | nama_menu | slug | icon | urutan | created_at | updated_at
 
 Sheet: role_menu_permissions
 ---------------------------------------------------------
-id | role_id | menu_id | can_view | can_create | can_edit |
-can_delete | can_export | created_at | updated_at
+id | role_id | menu_id | can_view | can_create | can_edit | can_delete | can_export | created_at | updated_at
 
 Sheet: kategori
 ---------------------------------------------------------
-id | nama_kategori | created_at | updated_at
+id | nama_kategori | prefix | created_at | updated_at
+
+Sheet: kode_sequence
+---------------------------------------------------------
+id | kategori_id | last_number | updated_at
 
 Sheet: sparepart
----------------------------------------------------------
-id | kode_barang | nama_sparepart | kategori_id | satuan |
-harga_beli | harga_jual | stok_total | stok_belum_dicat |
-stok_sedang_dicat | stok_siap_jual | foto_drive_url |
-created_at | updated_at
+-----------------------------------------
+id | kode_barang | nama_sparepart | kategori_id | conversion_qty | harga_jual_default | stok_total | stok_belum_dicat | stok_sedang_dicat | stok_siap_jual | foto_drive_url | created_at | updated_at
+-- stok fields merupakan [DERIVED/CACHE] hasil rekap log pergerakan stok oleh backend.
+-- harga_beli dihapus, murni disimpan pada tabel barang_masuk.
 
 Sheet: supplier
 ---------------------------------------------------------
@@ -119,135 +89,68 @@ id | nama_pelanggan | kontak | created_at | updated_at
 
 Sheet: barang_masuk
 ---------------------------------------------------------
-id | sparepart_id | supplier_id | user_id | tanggal_masuk |
-jumlah | harga_beli_unit | total_harga | keterangan |
-created_at | updated_at
+id | sparepart_id | supplier_id | user_id | tanggal_masuk | jumlah | harga_beli_unit | total_harga | keterangan | request_id | void_status | voided_at | voided_by | void_reason | created_at | updated_at
 
 Sheet: proses_pengecatan
 ---------------------------------------------------------
-id | sparepart_id | user_id | jumlah | warna_cat | status |
-tanggal_mulai | tanggal_selesai | keterangan | created_at |
-updated_at
+id | sparepart_id | user_id | jumlah | warna_cat | status | tanggal_mulai | tanggal_selesai | qty_selesai | qty_reject | keterangan | request_id | void_status | voided_at | voided_by | void_reason | created_at | updated_at
+-- status: 'PROCESSING' | 'READY'
+-- qty_selesai: jumlah barang bagus
+-- qty_reject: jumlah barang cacat (kembali ke stok_belum_dicat)
 
 Sheet: barang_keluar
 ---------------------------------------------------------
-id | sparepart_id | pelanggan_id | user_id | tanggal_keluar |
-jumlah | harga_jual_unit | total_harga | keterangan |
-created_at | updated_at
+id | sparepart_id | pelanggan_id | user_id | tanggal_keluar | jumlah | harga_jual_unit | total_harga | keterangan | request_id | void_status | voided_at | voided_by | void_reason | created_at | updated_at
 
-Sheet: lampiran  <-- BARU (v2)
+Sheet: lampiran
 ---------------------------------------------------------
-id | ref_type | ref_id | file_id | file_url | file_name |
-mime_type | ukuran_bytes | keterangan | uploaded_by |
-created_at
--- ref_type: "barang_masuk" | "pengecatan" |
---           "barang_keluar" | "sparepart"
--- ref_id  : ID record terkait
--- uploaded_by: users.id (siapa yang upload)
+id | ref_type | ref_id | file_id | file_url | file_name | mime_type | ukuran_bytes | keterangan | uploaded_by | attachment_stage | created_at
 
-CATATAN:
-- ID tetap di-generate di GAS (gunakan Utilities.getUuid()
-  atau counter manual baca baris terakhir sheet).
-- Tanggal disimpan sbg string format "YYYY-MM-DD" agar
-  konsisten saat dibaca/ditulis dari GAS maupun ditampilkan
-  di frontend (hindari masalah auto-format tanggal Spreadsheet).
+Sheet: inventory_log (BARU - Sprint 1)
+---------------------------------------------------------
+id | sparepart_id | movement_type | from_status | to_status | qty | ref_type | ref_id | stok_belum_before | stok_sedang_before | stok_siap_before | stok_total_before | stok_belum_after | stok_sedang_after | stok_siap_after | stok_total_after | created_by | created_at
+-- Log audit trail pergerakan stok bersifat IMMUTABLE.
+
+Sheet: error_logs
+---------------------------------------------------------
+id | timestamp | action | error_message | payload_snapshot
 
 
-4. STRUKTUR "STORAGE" (GOOGLE DRIVE) - REVISI v2
+4. STRUKTUR "STORAGE" (GOOGLE DRIVE)
 =========================================================
-
-/InventoriSparepart (root folder, ID disimpan sbg konstanta
-                      di Apps Script Properties)
+/InventoriSparepart (root folder)
    /foto-sparepart          -> foto produk sparepart
    /export-laporan          -> hasil export PDF/Excel laporan
-   /lampiran-barang-masuk   -> bukti nota/faktur pembelian  [BARU]
-   /lampiran-pengecatan     -> foto proses & hasil pengecatan [BARU]
-   /lampiran-barang-keluar  -> bukti nota/tanda terima penjualan [BARU]
+   /lampiran-barang-masuk   -> bukti nota/faktur pembelian
+   /lampiran-pengecatan     -> foto proses & hasil pengecatan
+   /lampiran-barang-keluar  -> bukti nota/tanda terima penjualan
 
-ALUR UPLOAD LAMPIRAN TRANSAKSI (v2):
-- User klik tombol "Upload Bukti" pada form tambah/detail transaksi
-- Frontend validasi: max 5 MB per file, max 5 file, hanya
-  image/jpeg|png|webp atau application/pdf
-- Frontend convert file ke BASE64 string
-  PERHATIAN: Base64 menambah ~33% ukuran file. Untuk file 5 MB,
-  payload JSON bisa mencapai ~6.7 MB. Pastikan GAS Web App
-  tidak timeout (batas payload GAS doPost: ~50 MB, aman).
-- Untuk upload MULTIPLE file: kirim satu per satu secara sekuensial
-  (bukan paralel) agar tidak membebani GAS sekaligus.
-- Frontend POST ke /api/lampiran (Next.js) dengan body:
-  { ref_type, ref_id, base64, file_name, mime_type,
-    ukuran_bytes, keterangan? }
-- Next.js teruskan ke GAS action "lampiran.upload"
-- GAS:
-  1. Validasi ref_type (whitelist)
-  2. Validasi ref_id ada di sheet terkait
-  3. Cek jumlah lampiran existing untuk ref ini (max 5)
-  4. Decode base64 -> Blob -> simpan ke subfolder Drive sesuai ref_type
-  5. Set sharing: Anyone with link - Viewer
-  6. Insert row baru ke sheet lampiran
-  7. Return { id, file_url, file_name }
-- Frontend tampilkan preview gambar/link file
-
-ALUR UPLOAD FOTO SPAREPART (tidak berubah):
-- Sama seperti sebelumnya via sparepart.create/update
-- Foto disimpan di /foto-sparepart
-
-ALUR EXPORT LAPORAN (REVISI):
-- Next.js kirim request export (with filter from-to) ke GAS
-- GAS ambil data dari sheet terkait sesuai filter tanggal
-- Untuk Excel: GAS bisa generate via SpreadsheetApp.create()
-  sementara (buat spreadsheet baru khusus laporan, lalu export
-  sbg .xlsx menggunakan DriveApp/UrlFetchApp ke endpoint
-  export Google, atau simpan sbg Google Sheet yg bisa didownload
-  user dalam format xlsx)
-- Untuk PDF: GAS bisa generate PDF dari Google Sheet/Doc
-  menggunakan method getAs(MimeType.PDF) lalu simpan ke
-  folder /export-laporan
-- GAS kembalikan link download file ke Next.js, lalu Next.js
-  tampilkan tombol download/redirect ke link tsb ke user
+ALUR UPLOAD & PENYIMPANAN LAMPIRAN:
+- Upload foto/bukti bersifat sekuensial (satu per satu) dengan validasi ukuran maks 5 MB.
+- Untuk transaksi pengecatan, diwajibkan melampirkan minimal 1 foto bukti pada tahap Mulai Pengecatan (START) dan minimal 1 foto bukti pada tahap Selesai Pengecatan (FINISH).
+- Penyajian pratinjau gambar bukti pada sisi klien tidak menggunakan URL langsung Google Drive (karena pembatasan CORS browser dan kebijakan privasi Drive), melainkan disalurkan/diproses secara dinamis melalui API proxy lokal `/api/lampiran/[id]` di server Next.js.
+- Ekspor PDF & Excel untuk laporan tidak disajikan melalui link langsung Google Drive (karena kendala perizinan domain Google Workspace), melainkan disalurkan secara dinamis sebagai unduhan langsung (direct binary stream) melalui API `/api/laporan` (POST) di server Next.js.
+- Seluruh visualisasi pratinjau gambar bukti transaksi di semua modul (Barang Masuk, Pengecatan, Barang Keluar, dan Stok Barang) diwajibkan menggunakan fitur *interactive lightbox viewer overlay* yang mendukung fungsionalitas Zoom In, Zoom Out, Reset Zoom (1:1), serta slider navigasi (Sebelumnya/Selanjutnya).
+- Lampiran transaksi yang di-void (dibatalkan) **TIDAK** dihapus dari Drive maupun database. File tetap disimpan utuh untuk kepentingan rekam audit sejarah (audit trail).
 
 
-5. KONTRAK API: GOOGLE APPS SCRIPT WEB APP
+5. KONTRAK API ACTION YANG DISEDIAKAN GAS (Sprint 4)
 =========================================================
-Seluruh request ke GAS menggunakan 1 endpoint Web App URL,
-dengan parameter "action" untuk menentukan operasi (mirip
-single-endpoint API / RPC style), karena GAS lebih mudah
-di-routing dgn cara ini dibanding REST path biasa.
-
-FORMAT REQUEST (POST, Content-Type: application/json)
----------------------------------------------------------
-{
-  "secret": "API_SECRET_DARI_ENV",
-  "action": "nama_action",
-  "payload": { ...data sesuai kebutuhan action... }
-}
-
-FORMAT RESPONSE (JSON)
----------------------------------------------------------
-{
-  "success": true,
-  "data": { ... } / [ ... ],
-  "message": "opsional, untuk error/info"
-}
-
-DAFTAR ACTION YANG DISEDIAKAN GAS:
----------------------------------------------------------
 Auth:
 - auth.login                 { username, password }
 - auth.getUserById            { id }
 
 Users & Roles:
 - users.list
-- users.create                { nama, username, password_hash,
-                                 role_id, status }
+- users.create                { nama, username, password_hash, role_id, status }
 - users.update                { id, ...field }
 - users.delete                { id }
 - roles.list
 - roles.create                { nama_role, deskripsi }
 - roles.update                { id, ...field }
 - roles.delete                { id }
-- permissions.list            { role_id (opsional) }
-- permissions.bulkUpdate      { role_id, permissions: [...] }
+- permissions.list            { role_id }
+- permissions.bulkUpdate      { role_id, permissions }
 
 Master Data:
 - kategori.list
@@ -261,49 +164,28 @@ Sparepart:
 - sparepart.create             { ...field, foto_base64? }
 - sparepart.update             { id, ...field }
 - sparepart.delete             { id }
+- sparepart.nextCodePreview   { kategori_id }
 
 Barang Masuk:
 - barangMasuk.list
-- barangMasuk.create           { sparepart_id, supplier_id,
-                                  user_id, tanggal_masuk, jumlah,
-                                  harga_beli_unit, keterangan }
-                                -> juga update stok sparepart
-- barangMasuk.delete           { id } -> rollback stok
+- barangMasuk.create           { sparepart_id, supplier_id, user_id, tanggal_masuk, jumlah, harga_beli_unit, keterangan, request_id }
+- barangMasuk.void             { id, voided_by, void_reason } (Mengganti barangMasuk.delete)
 
 Proses Pengecatan:
 - pengecatan.list
-- pengecatan.create            { sparepart_id, user_id, jumlah,
-                                  warna_cat, tanggal_mulai,
-                                  keterangan }
-- pengecatan.updateStatus      { id, status, tanggal_selesai? }
-                                -> update stok sesuai transisi
-                                   status
-- pengecatan.delete            { id } -> rollback stok
+- pengecatan.create            { sparepart_id, user_id, jumlah, warna_cat, tanggal_mulai, keterangan, request_id }
+- pengecatan.finish            { id, qty_selesai, qty_reject, tanggal_selesai, user_id } (Mengganti pengecatan.updateStatus)
+- pengecatan.void              { id, voided_by, void_reason } (Mengganti pengecatan.delete)
 
 Barang Keluar:
 - barangKeluar.list
-- barangKeluar.create          { sparepart_id, pelanggan_id,
-                                  user_id, tanggal_keluar, jumlah,
-                                  harga_jual_unit, keterangan }
-                                -> validasi stok cukup, lalu
-                                   kurangi stok sparepart
-- barangKeluar.delete          { id } -> rollback stok
-                                -> CASCADE: hapus semua lampiran
-                                   terkait + trash file Drive
+- barangKeluar.create          { sparepart_id, pelanggan_id, user_id, tanggal_keluar, jumlah, harga_jual_unit, keterangan, request_id }
+- barangKeluar.void            { id, voided_by, void_reason } (Mengganti barangKeluar.delete)
 
-Lampiran (BARU v2):
+Lampiran:
 - lampiran.list                { ref_type, ref_id }
-                                -> list semua lampiran untuk 1 record
-- lampiran.upload              { ref_type, ref_id, base64,
-                                  file_name, mime_type,
-                                  ukuran_bytes?, keterangan?,
-                                  uploaded_by }
-                                -> validasi ref_type whitelist,
-                                   validasi max 5 lampiran,
-                                   upload ke Drive, insert sheet
+- lampiran.upload              { ref_type, ref_id, base64, file_name, mime_type, ukuran_bytes?, keterangan?, uploaded_by, attachment_stage? }
 - lampiran.delete              { id }
-                                -> trash file di Drive,
-                                   delete baris dari sheet lampiran
 
 Dashboard:
 - dashboard.summary
@@ -312,235 +194,53 @@ Dashboard:
 - dashboard.barangMasukTerbaru
 - dashboard.barangKeluarTerbaru
 - dashboard.stokRendah
+- dashboard.recentActivity
+- dashboard.pendingQueue
 
 Laporan:
 - laporan.summary              { from, to }
 - laporan.barangMasuk          { from, to }
 - laporan.barangKeluar         { from, to }
 - laporan.stokBarang
-- laporan.export                { type: "excel"/"pdf", from, to }
+- laporan.export                { type, from, to }
+
+Inventory Log & Admin:
+- inventoryLog.list            { sparepart_id, movement_type, from, to }
+- admin.checkIntegrity         {} (Memeriksa selisih formula stok)
+- admin.migrateData            {} (Normalisasi data & void_status lama)
 
 File/Drive:
-- file.upload                  { base64, fileName, mimeType,
-                                  targetFolder }
-                                -> khusus foto sparepart,
-                                   untuk lampiran gunakan
-                                   lampiran.upload
+- file.upload                  { base64, fileName, mimeType, targetFolder }
 - file.delete                  { fileId }
+- file.get                     { fileId } (mengembalikan file dalam format base64)
 
 
 6. STRUKTUR PROYEK GOOGLE APPS SCRIPT
 =========================================================
-Project Apps Script (terpisah dari project Next.js, dikelola
-via script.google.com atau clasp jika mau version control):
-
-Code.gs              -> entry point doPost(e)/doGet(e), routing
-                         berdasarkan "action"
-Config.gs            -> konstanta: SPREADSHEET_ID, FOLDER_ID,
-                         API_SECRET (disimpan di
-                         PropertiesService.getScriptProperties())
-Auth.gs              -> fungsi login, hash/compare password
-                         (catatan: GAS tidak punya bcrypt native,
-                         gunakan Utilities.computeHmacSha256Signature
-                         atau library hashing manual sbg alternatif)
-UserService.gs        -> fungsi CRUD users & roles
-PermissionService.gs   -> fungsi CRUD permissions
-SparepartService.gs    -> fungsi CRUD sparepart
-BarangMasukService.gs  -> fungsi CRUD barang masuk + update stok
-                           + CASCADE DELETE lampiran
-PengecatanService.gs    -> fungsi CRUD pengecatan + update stok
-                           + CASCADE DELETE lampiran
-BarangKeluarService.gs  -> fungsi CRUD barang keluar + update stok
-                           + CASCADE DELETE lampiran
-DashboardService.gs     -> fungsi agregasi data dashboard
-LaporanService.gs       -> fungsi agregasi & export laporan
-LampiranService.gs      -> [BARU v2] CRUD lampiran:
-                           upload ke Drive, list, delete,
-                           helper deleteLampiranByRef(ref_type,
-                           ref_id) untuk cascade delete
-DriveService.gs          -> fungsi upload/hapus file ke Drive
-                           (dipakai oleh LampiranService &
-                            SparepartService)
-Utils.gs                 -> helper umum: generate ID, format
-                             tanggal, response JSON wrapper,
-                             baca/tulis range sheet jadi array
-                             of object
-
-CATATAN PENTING GAS:
-- doPost(e) menerima data via e.postData.contents (string JSON),
-  perlu JSON.parse() manual.
-- Response dikembalikan dengan
-  ContentService.createTextOutput(JSON.stringify(result))
-  .setMimeType(ContentService.MimeType.JSON)
-- GAS Web App PERLU di-redeploy ("New deployment") setiap kali
-  ada perubahan code agar perubahan terbaca di URL produksi,
-  atau gunakan "Manage deployments" -> edit -> versi baru.
-- Pertimbangkan menggunakan LockService.getScriptLock() saat
-  melakukan operasi tulis (terutama update stok) untuk
-  menghindari race condition jika ada 2 request bersamaan.
+Code.gs                    -> doPost/doGet entry point dan action router
+Config.gs                  -> konstanta sheet names, enums (PROCESSING, READY, ACTIVE/VOID), thresholds
+Auth.gs                    -> login logic & verification
+UserService.gs             -> CRUD users & roles
+PermissionService.gs       -> CRUD menus & permissions
+SparepartService.gs        -> CRUD spareparts, master data, dan updateStok()
+InventoryMovementService.gs-> [BARU] Single engine pengubah stok dan validasi delta pergerakan
+InventoryLogService.gs     -> [BARU] Pencatatan mutasi stok immutable audit trail
+BarangMasukService.gs      -> CRUD barang masuk + void logic (IN_ROLLBACK)
+PengecatanService.gs       -> CRUD proses pengecatan + finish logic (split Bagus/Cacat) + void logic (MOVE_ROLLBACK)
+BarangKeluarService.gs     -> CRUD barang keluar + void logic (OUT_ROLLBACK)
+DashboardService.gs        -> agregasi dashboard summary (mengabaikan data VOID)
+LaporanService.gs          -> rekap & export laporan (mengabaikan data VOID)
+AdminService.gs            -> [BARU] Utilitas checkInventoryIntegrity dan migrateHistoricalData
+LampiranService.gs         -> CRUD lampiran polymorphic & Drive storage management
+DriveService.gs            -> helper file management di Google Drive
+Utils.gs                   -> helper ID generator, dates, data converters
 
 
-7. KEAMANAN (REVISI)
+7. POLA KEAMANAN
 =========================================================
-- Password user di-hash sebelum disimpan (di sisi GAS, karena
-  proses hashing dilakukan saat data benar-benar ditulis;
-  gunakan HMAC-SHA256 + salt sbg alternatif bcrypt yg tidak
-  tersedia native di GAS, atau hashing dilakukan di Next.js
-  API Route sebelum dikirim ke GAS jika ingin pakai bcrypt asli)
-- Validasi "secret"/API key WAJIB dilakukan di awal setiap
-  function doPost(e) di GAS, request ditolak jika secret tidak
-  cocok dengan yang tersimpan di Script Properties
-- Session/JWT tetap di-generate & divalidasi di sisi Next.js
-  (httpOnly cookie), GAS hanya berperan sbg "data layer", TIDAK
-  menangani session
-- Validasi permission/hak akses tetap dilakukan di Next.js API
-  Route (BFF) sebelum meneruskan request ke GAS, sbg lapisan
-  keamanan tambahan
-- GAS Web App deployment access disarankan diset "Anyone" (agar
-  bisa diakses dari server Vercel tanpa OAuth tambahan), namun
-  keamanan tetap dijaga lewat validasi "secret" di setiap request
-- Jangan pernah expose GAS_WEB_APP_URL & GAS_API_SECRET ke
-  client-side/browser, hanya dipakai di server-side Next.js
-
-
-8. ENVIRONMENT VARIABLES (VERCEL)
-=========================================================
-GAS_WEB_APP_URL       -> URL deployment Web App Apps Script
-GAS_API_SECRET        -> secret key utk validasi request ke GAS
-JWT_SECRET             -> secret utk generate/verify JWT session
-                          Next.js
-NEXT_PUBLIC_APP_NAME    -> (opsional) nama aplikasi utk display
-
-
-9. MODUL & FITUR (FRONTEND + BACKEND) - REVISI SINGKAT
-=========================================================
-Struktur modul (Dashboard, Barang Masuk, Proses Pengecatan,
-Barang Keluar, Stok Barang, Laporan, Manajemen User, Hak Akses)
-TETAP SAMA seperti PRD sebelumnya, hanya layer pemanggilan data
-yang berubah:
-
-POLA UMUM SETIAP MODUL:
-- Frontend (Client Component) -> panggil Next.js API Route lokal
-  (misal /api/barang-masuk)
-- Next.js API Route -> fetch POST ke GAS_WEB_APP_URL dengan
-  action terkait (misal "barangMasuk.list") + secret
-- GAS proses ke Spreadsheet -> return JSON
-- Next.js API Route teruskan response ke frontend (bisa
-  ditambah transformasi data jika perlu)
-
-Contoh alur CREATE Barang Masuk:
-1. User isi form modal "Tambah Barang Masuk" di frontend
-2. Frontend POST ke /api/barang-masuk (Next.js)
-3. Next.js API Route validasi permission user (dari session),
-   lalu fetch POST ke GAS dgn action "barangMasuk.create"
-4. GAS: insert row baru ke sheet barang_masuk, lalu update
-   stok_total & stok_belum_dicat di sheet sparepart (pakai
-   LockService agar aman dari race condition)
-5. GAS return { success: true, data: {...} }
-6. Next.js teruskan response ke frontend, frontend refresh tabel
-
-
-10. STRUKTUR FOLDER PROYEK NEXT.JS (USULAN, REVISI)
-=========================================================
-/app
-  /(auth)/login/page.tsx
-  /(dashboard)/dashboard/page.tsx
-  /(dashboard)/barang-masuk/page.tsx
-  /(dashboard)/pengecatan/page.tsx
-  /(dashboard)/barang-keluar/page.tsx
-  /(dashboard)/stok-barang/page.tsx
-  /(dashboard)/laporan/page.tsx
-  /(dashboard)/manajemen-user/page.tsx
-  /(dashboard)/hak-akses/page.tsx
-  /api/auth/...
-  /api/users/...
-  /api/roles/...
-  /api/permissions/...
-  /api/sparepart/...
-  /api/barang-masuk/...
-  /api/pengecatan/...
-  /api/barang-keluar/...
-  /api/laporan/...
-  /api/lampiran/...    <-- BARU (v2): GET list, POST upload, DELETE
-  layout.tsx
-
-/components
-  /ui (button, modal, table, dropdown, dll - reusable)
-  /dashboard (cards, charts)
-  /forms (form per modul)
-
-/lib
-  /gas
-    client.ts        -> helper fetch ke GAS_WEB_APP_URL,
-                         wrapping action+secret+payload
-    types.ts          -> tipe response GAS
-  /auth (helper JWT, session Next.js)
-  /utils (format tanggal, format rupiah, dll)
-
-/middleware.ts   -> proteksi route + cek permission (session
-                     Next.js, TIDAK terkait GAS)
-
-/types
-  index.ts       -> TypeScript types/interfaces sesuai ERD
-
-/gas-project (folder terpisah, opsional, jika pakai clasp utk
-              version control Apps Script)
-  Code.gs
-  Config.gs
-  Auth.gs
-  UserService.gs
-  LampiranService.gs  <- BARU (v2)
-  ...dst (lihat poin 6)
-  appsscript.json
-
-
-11. BATASAN & VALIDASI LAMPIRAN (v2)
-=========================================================
-- Max ukuran file  : 5 MB per file (validasi di frontend sebelum
-                     convert ke base64, dan di GAS sebelum upload)
-- Max jumlah file  : 5 lampiran per record transaksi
-                     (validasi: query jumlah existing sebelum insert)
-- Format diizinkan : image/jpeg, image/png, image/webp,
-                     application/pdf
-                     (validasi mime_type whitelist di GAS)
-- Penamaan file    : GAS menambahkan timestamp + ref_id sebagai
-                     prefix agar nama unik di Drive:
-                     misal: "20260630_bm-001_nota.jpg"
-- Akses file       : Anyone with link - Viewer (read-only public)
-                     URL disimpan di sheet lampiran
-- Hapus file       : Lampiran di-trash di Drive (bukan permanent
-                     delete) saat DELETE dipanggil atau cascade
-                     delete dari record induk
-- Orphan prevention: Setiap delete barang_masuk, pengecatan, atau
-                     barang_keluar WAJIB panggil
-                     deleteLampiranByRef() di GAS sebelum delete
-                     record utama
-
-PERHATIAN BASE64 & PAYLOAD SIZE:
-- File 5 MB -> base64 string ~6.7 MB
-- GAS doPost bisa menerima payload besar (batas ~50 MB)
-- Namun upload file besar akan memperlambat response GAS
-- SARAN: Upload file satu per satu (sekuensial), tampilkan
-  progress bar di frontend per file
-- Jika perlu upload sangat besar, pertimbangkan chunked upload
-  (split base64 jadi beberapa request) - implementasi opsional
-
-
-12. CATATAN KETERBATASAN GOOGLE APPS SCRIPT
-=========================================================
-- Quota eksekusi: GAS punya batas waktu eksekusi per request
-  (~6 menit utk akun biasa), cukup utk operasi CRUD ringan
-  namun perlu diwaspadai jika data sangat besar/laporan kompleks
-- Quota harian: ada limit jumlah eksekusi script & UrlFetch per
-  hari (tergantung jenis akun Google), perlu dipantau jika
-  traffic tinggi
-- Cold start: request pertama ke Web App GAS kadang lebih
-  lambat dibanding API biasa, pertimbangkan loading state yang
-  jelas di frontend
-- Tidak ada transaksi/rollback otomatis seperti SQL, sehingga
-  proses "update stok setelah insert" perlu ditangani hati-hati
-  (gunakan LockService + try-catch agar jika gagal di tengah
-  proses, tidak meninggalkan data tidak konsisten)
-- Disarankan membuat sheet log error sederhana ("error_logs")
-  di spreadsheet yang sama, untuk mencatat jika ada exception
-  saat eksekusi GAS, guna memudahkan debugging produksi
+- Keamanan endpoint GAS Web App dijamin dengan custom `API_SECRET` token validation yang dikirim Next.js server side.
+- Session cookie di Next.js menggunakan JWT + httpOnly cookie untuk validasi level navigasi client.
+- Proteksi rute di Next.js menggunakan Edge Middleware (`middleware.ts`). Halaman publik (`/`, `/login`) dan API publik (`/api/auth/login`, `/api/public-stats`) dikecualikan secara eksplisit.
+- Endpoint `/api/public-stats` menyajikan ringkasan statistik operasional yang sudah disanitasi (hanya data agregasi non-sensitif) secara real-time ke landing page untuk mencegah kebocoran data internal dan penyerangan terarah.
+- Idempotensi dijamin dengan validasi payload `request_id` unik (UUID) untuk mencegah pengulangan transaksi secara tidak sengaja.
+- Lock database diatur menggunakan `LockService` di sisi GAS sebelum mengubah angka stok untuk mencegah deviasi data konkuren.

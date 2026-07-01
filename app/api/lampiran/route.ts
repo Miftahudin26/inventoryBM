@@ -70,7 +70,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const { ref_type, ref_id, base64, file_name, mime_type, ukuran_bytes, keterangan } = body;
+  const { ref_type, ref_id, base64, file_name, mime_type, ukuran_bytes, keterangan, attachment_stage } = body;
 
   // --- Validasi di Next.js sebelum dikirim ke GAS ---
   if (!ref_type || !ref_id || !base64 || !file_name || !mime_type) {
@@ -124,6 +124,7 @@ export async function POST(request: NextRequest) {
       mime_type,
       ukuran_bytes: ukuran_bytes ?? null,
       keterangan: keterangan ?? null,
+      attachment_stage: attachment_stage ?? null,
       uploaded_by: session.id,
     });
     return NextResponse.json({ success: true, data }, { status: 201 });

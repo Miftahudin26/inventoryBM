@@ -2,7 +2,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { callGAS } from '@/lib/gas/client';
 import { getSession, hasPermission } from '@/lib/auth/session';
-import type { BarangMasuk } from '@/types';
+import type { BarangMasuk, Supplier } from '@/types';
 
 export async function GET(request: NextRequest) {
   const session = await getSession();
@@ -31,9 +31,27 @@ export async function POST(request: NextRequest) {
   }
   try {
     const body = await request.json();
+    
+    // Jika supplier_id === 'new', buat supplier baru terlebih dahulu
+    if (body.supplier_id === 'new') {
+      if (!body.new_supplier_name || !body.new_supplier_name.trim()) {
+        return NextResponse.json({ success: false, message: 'Nama supplier baru wajib diisi.' }, { status: 400 });
+      }
+      
+      const newSupplier = await callGAS<Supplier>('supplier.create', {
+        nama_supplier: body.new_supplier_name.trim(),
+        kontak: body.new_supplier_kontak || '',
+      });
+      
+      body.supplier_id = newSupplier.id;
+    }
+    
+    // Hapus field temporer sebelum dikirim ke GAS barangMasuk.create
+    const { new_supplier_name, new_supplier_kontak, ...cleanBody } = body;
+    
     // Inject user_id dari session
     const data = await callGAS<BarangMasuk>('barangMasuk.create', {
-      ...body,
+      ...cleanBody,
       user_id: session.id,
     });
     return NextResponse.json({ success: true, data }, { status: 201 });

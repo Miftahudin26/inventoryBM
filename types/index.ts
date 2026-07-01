@@ -64,9 +64,9 @@ export interface Sparepart {
   nama_sparepart: string;
   kategori_id: string;
   nama_kategori?: string;
-  satuan: string;
-  harga_beli: number;
-  harga_jual: number;
+  conversion_qty: number;  // konversi satuan per unit (ex: 1 set = 4 pcs → conversion_qty: 4)
+  harga_jual_default: number;
+  // [DERIVED/CACHE - diperbarui otomatis oleh backend GAS hasil ringkasan pergerakan log]
   stok_total: number;
   stok_belum_dicat: number;
   stok_sedang_dicat: number;
@@ -94,7 +94,16 @@ export interface Pelanggan {
 
 // --------------- TRANSAKSI ---------------
 
-export interface BarangMasuk {
+export interface TransaksiVoidable {
+  request_id?: string | null;
+  void_status?: 'ACTIVE' | 'VOID';
+  voided_at?: string | null;
+  voided_by?: string | null;
+  void_reason?: string | null;
+  nama_voider?: string;
+}
+
+export interface BarangMasuk extends TransaksiVoidable {
   id: string;
   sparepart_id: string;
   supplier_id: string;
@@ -113,9 +122,9 @@ export interface BarangMasuk {
   updated_at: string;
 }
 
-export type PengecatanStatus = 'Belum Dicat' | 'Sedang Diproses' | 'Sudah Dicat';
+export type PengecatanStatus = 'PROCESSING' | 'READY';
 
-export interface ProsesPengecatan {
+export interface ProsesPengecatan extends TransaksiVoidable {
   id: string;
   sparepart_id: string;
   user_id: string;
@@ -124,6 +133,8 @@ export interface ProsesPengecatan {
   status: PengecatanStatus;
   tanggal_mulai: string;
   tanggal_selesai?: string | null;
+  qty_selesai?: number | null;
+  qty_reject?: number;
   keterangan?: string | null;
   // Join fields
   nama_sparepart?: string;
@@ -133,7 +144,7 @@ export interface ProsesPengecatan {
   updated_at: string;
 }
 
-export interface BarangKeluar {
+export interface BarangKeluar extends TransaksiVoidable {
   id: string;
   sparepart_id: string;
   pelanggan_id: string;
@@ -182,9 +193,9 @@ export interface DashboardSummary {
 }
 
 export interface StatusPengecatan {
-  belum_dicat: number;
-  sedang_diproses: number;
-  sudah_dicat: number;
+  sedang_dicat: number;  // batch PROCESSING aktif
+  siap_dijual: number;   // batch READY (selesai dicat)
+  belum_dicat: number;   // jumlah sparepart dengan stok_belum_dicat > 0
 }
 
 export interface StokPerKategori {
@@ -194,16 +205,98 @@ export interface StokPerKategori {
   jumlah_item: number;
 }
 
+// Sprint 4: Recent Activity & Pending Queue
+export interface RecentActivityItem {
+  id: string;
+  waktu: string;
+  movement_type: 'IN' | 'MOVE' | 'OUT' | 'IN_ROLLBACK' | 'MOVE_ROLLBACK' | 'OUT_ROLLBACK';
+  label: string;
+  nama_sparepart: string;
+  kode_barang: string;
+  qty: number;
+  nama_user: string;
+  ref_type: string;
+}
+
+export interface DashboardPendingQueue {
+  pengecatan_proses: number;
+  pengecatan_ready: number;
+  stok_belum_dicat: number;
+}
+
 // --------------- LAPORAN ---------------
 
+// Sprint 4: laba_kotor dihapus → diganti selisih_arus_kas
+// Gross Profit yang benar akan tersedia di Sprint 5 (Inventory Valuation Engine)
 export interface LaporanSummary {
   from: string | null;
   to: string | null;
   total_pembelian: number;
   total_penjualan: number;
-  laba_kotor: number;
+  selisih_arus_kas: number;           // bukan laba akuntansi
   jumlah_transaksi_masuk: number;
   jumlah_transaksi_keluar: number;
+  rata_rata_per_transaksi: number;    // Sprint 4
+  jumlah_supplier_aktif: number;      // Sprint 4
+  jumlah_pelanggan_aktif: number;     // Sprint 4
+}
+
+export interface LaporanKPI extends LaporanSummary {
+  nilai_persediaan: number;           // Last Purchase Price × stok_total
+}
+
+// Sprint 4: Data untuk chart & analitik
+export interface TrendDataPoint {
+  tanggal: string;
+  pembelian: number;
+  penjualan: number;
+}
+
+export interface TopSparepartItem {
+  sparepart_id: string;
+  nama_sparepart: string;
+  kode_barang: string;
+  nama_kategori: string;
+  total_qty: number;
+  total_nilai: number;
+}
+
+export interface TopSupplierItem {
+  supplier_id: string;
+  nama_supplier: string;
+  total_transaksi: number;
+  total_nilai: number;
+}
+
+export interface TopCustomerItem {
+  pelanggan_id: string;
+  nama_pelanggan: string;
+  total_transaksi: number;
+  total_nilai: number;
+}
+
+export interface KomposisiKategoriItem {
+  nama_kategori: string;
+  total_nilai: number;
+  total_qty: number;
+  persen: number;
+}
+
+export interface InventoryValueItem {
+  sparepart_id: string;
+  kode_barang: string;
+  nama_sparepart: string;
+  nama_kategori: string;
+  stok_total: number;
+  harga_beli: number;
+  nilai_persediaan: number;
+}
+
+export interface InventoryValueSummary {
+  total_nilai: number;
+  item_count: number;
+  items: InventoryValueItem[];
+  metode: string;
 }
 
 // --------------- LAMPIRAN (v2) ---------------
@@ -222,6 +315,7 @@ export interface Lampiran {
   keterangan: string | null;
   uploaded_by: string;
   nama_uploader?: string;
+  attachment_stage?: string | null;
   created_at: string;
   // Tidak ada updated_at: lampiran bersifat immutable
 }
@@ -238,6 +332,7 @@ export interface LampiranUploadPayload {
   mime_type: string;     // MIME type file
   ukuran_bytes?: number; // ukuran file dalam bytes
   keterangan?: string;   // deskripsi lampiran (opsional)
+  attachment_stage?: string | null; // stage lampiran (START/FINISH)
 }
 
 // --------------- API RESPONSE ---------------

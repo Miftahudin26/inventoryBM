@@ -1,0 +1,147 @@
+=========================================================
+FRONTEND DESIGN PLAN & REALISASI UI (MOBILE-FIRST)
+SISTEM INVENTORI SPAREPART
+=========================================================
+
+1. PRINSIP DESAIN & FILOSOFI
+=========================================================
+Sifat aplikasi : Tools kerja harian (operasional gudang/bengkel),
+                  dipakai bolak-balik sepanjang hari oleh staff.
+Device utama   : HP (staff gudang input dari lantai gudang,
+                  staff kasir input cepat saat transaksi).
+                  Desktop untuk admin (laporan/rekap).
+Filosofi desain: "Industrial Utility" - tegas, kontras tinggi,
+                  terinspirasi dari dunia bengkel (warna rust,
+                  plat nomor, stensil), jempol-friendly, dan minim friksi.
+
+2. DESIGN TOKENS (CSS VARIABLE)
+=========================================================
+--color-bg          : #F5F4F1   (off-white netral)
+--color-surface     : #FFFFFF   (kartu/tabel)
+--color-ink         : #1C1B19   (teks hampir hitam)
+--color-primary     : #C2410C   (oranye-besi/rust - CTA utama)
+--color-accent      : #15803D   (hijau "siap jual" / status aman)
+--color-alert       : #B91C1C   (merah, stok rendah/void/error)
+
+TIPOGRAFI:
+- Display/Heading : "Archivo" (Google Fonts) - condensed, tegas.
+- Body/UI          : "Inter" - legibel di HP.
+- Mono/Data        : "JetBrains Mono" atau "IBM Plex Mono" - untuk kode barang, jumlah stok, harga.
+
+3. REALISASI ELEMEN & FITUR UI (Sprint 3 & 4)
+=========================================================
+
+A. Tampilan Proses Pengecatan (Penyederhanaan Status)
+---------------------------------------------------------
+- **Hanya 2 Tab Status**: "Sedang Diproses" (`PROCESSING`) dan "Selesai" (`READY`).
+- **Mulai Pengecatan**: Aksi buat baru otomatis memasukkan transaksi ke tab "Sedang Diproses" (tidak ada antrian 'Belum Dicat' di pengecatan).
+- **Split Finish Modal**:
+  - Saat menekan tombol "Selesai", modal menampilkan input terpisah untuk **Jumlah Bagus** (`qty_selesai`) dan **Jumlah Cacat** (`qty_reject`).
+  - Total input otomatis divalidasi harus sama dengan jumlah awal pengecatan.
+- **Tampilan Kuantitas Split**: Detail Card (mobile) dan Table Row (desktop) menampilkan rincian barang bagus dan cacat secara terpisah.
+
+B. Integrasi SweetAlert2 (Premium UX)
+---------------------------------------------------------
+- Menggantikan dialog native `alert` dan `confirm` dengan popup modal **SweetAlert2** yang artistik dan selaras dengan tema warna industrial.
+- **Alasan Pembatalan (Void)**: Saat membatalkan transaksi (Barang Masuk, Pengecatan, Barang Keluar), SweetAlert2 menampilkan text input box untuk mengisi alasan pembatalan sebelum mengirim data ke backend.
+
+C. Riwayat Pergerakan Stok (Halaman / Tab Baru)
+---------------------------------------------------------
+- Menambahkan tab **"Riwayat Pergerakan Stok"** di halaman Stok Barang.
+- Menampilkan data log kronologis pergerakan barang (IN, MOVE, OUT, dan rollback-nya) lengkap dengan nama petugas, snapshot stok sebelum/sesudah, dan filter granular (sparepart, tipe movement, tanggal).
+
+D. Status Strip (Signature Visual)
+---------------------------------------------------------
+- Strip vertikal tipis (4px) di sisi kiri card/row tabel yang warnanya mengikuti status transaksi/stok:
+  - Oranye (`PROCESSING`) -> Sedang Diproses
+  - Hijau (`READY`) -> Selesai / Siap Jual
+  - Merah -> Peringatan Stok Rendah / Kritis (stok <= 5)
+
+E. Tata Letak Form (Mobile Bottom Sheet)
+---------------------------------------------------------
+- Di HP, form tambah data muncul sebagai bottom sheet slide-up dari bawah (tinggi 90%) dengan handle bar, tombol sticky di bagian bawah, dan input target tap minimum 44x44px.
+
+F. Dashboard — Operational Control Center (Sprint 4)
+---------------------------------------------------------
+Halaman Dashboard didesain ulang menjadi pusat monitoring operasional harian.
+Prinsip: tidak ada chart historis atau KPI periode — hanya informasi yang dibutuhkan
+untuk menjawab "Apa yang harus saya kerjakan sekarang?".
+
+- **Critical Alert Banner**: Banner oranye di bagian atas hanya muncul jika ada stok
+  kritis. Menampilkan jumlah item dan tombol langsung ke halaman Stok Barang.
+
+- **KPI Cards (4 col desktop / 2 col mobile)**:
+  - Total Model Sparepart (+ info stok fisik total)
+  - Siap Jual (+ progress bar proporsi terhadap stok total)
+  - Faktur Masuk Hari Ini (nilai + jumlah transaksi)
+  - Penjualan Hari Ini (nilai + jumlah transaksi) — dengan status strip oranye
+
+- **Quick Action (4 shortcut)**:
+  - Barang Masuk, Barang Keluar, Pengecatan, Master Barang
+  - Setiap tombol memiliki warna, ikon Lucide, dan border yang berbeda.
+  - Navigasi langsung ke halaman tujuan.
+
+- **Antrian Pekerjaan (Pending Queue)**:
+  - 3 counter card: Batch Sedang Dicat (oranye), Siap Dijual (hijau), Stok Belum Dicat (abu)
+  - Sumber: PROSES_PENGECATAN + SPAREPART sheet, bukan inventory log.
+
+- **Pipeline Pengecatan**:
+  - 3 kolom status: Belum Dicat / Sedang Proses (dengan ikon spin) / Siap Jual
+  - Link langsung ke halaman Pengecatan di sudut kanan atas.
+
+- **Recent Activity Feed**:
+  - Menampilkan 15 aktivitas terbaru dari Inventory Log (immutable audit trail).
+  - Setiap item menampilkan: ikon + label tipe, nama sparepart [kode], qty, user, waktu relatif.
+  - Badge warna per movement_type:
+    - 🟢 IN (Barang Masuk) → emerald
+    - 🟡 MOVE (Mulai Pengecatan) → orange
+    - 🔵 OUT (Barang Keluar) → blue
+    - ⚪ ROLLBACK (Void) → slate
+  - Scrollable vertikal jika lebih dari tampilan layar.
+
+- **Stok Kritis**:
+  - List max 8 item dengan stok di bawah threshold, diurutkan dari paling rendah.
+  - Tombol "Lihat Semua Inventori" menuju halaman Stok Barang.
+
+G. Laporan — Business Intelligence Center (Sprint 4)
+---------------------------------------------------------
+Halaman Laporan didesain ulang menjadi Inventory Analytics Dashboard.
+Prinsip: semua analisis historis, KPI periode, chart, dan export ada di sini —
+menjawab "Bagaimana performa bisnis pada periode ini?".
+
+- **Quick Filter Pills**:
+  - Preset: [Hari Ini] [7 Hari] [30 Hari] [Bulan Ini] [Tahun Ini] [Kustom]
+  - Tombol aktif: background oranye solid.
+  - Custom mode: tampilkan date range picker (input tanggal mulai & selesai).
+  - Filter langsung memicu fetch ulang semua data secara paralel.
+
+- **KPI Cards (7 card, 4 col desktop / 2 col mobile)**:
+  - Total Pembelian, Total Penjualan, Selisih Arus Kas*, Nilai Persediaan,
+    Avg/Transaksi, Supplier Aktif, Pelanggan Aktif.
+  - *Disclaimer eksplisit: "Selisih Arus Kas bukan laba akuntansi."
+    Gross Profit yang benar menunggu Sprint 5 (Inventory Valuation Engine).
+  - Nilai Persediaan dihitung dengan metode Last Purchase Price (estimasi).
+
+- **5 Chart Recharts**:
+  1. BarChart (Pembelian vs Penjualan per hari) — 2 Bar: slate vs oranye
+  2. PieChart/Donut (Komposisi Penjualan per Kategori) — 7 warna palette, legend + %
+  3. AreaChart (Trend Transaksi Harian) — 2 Area dengan gradient fill
+  4. Horizontal BarChart (Top 10 Sparepart Terlaris) — berdasarkan total qty keluar
+  5. BarChart (Top 5 Supplier) — berdasarkan total nilai pembelian
+  - Semua chart: Tooltip format Rupiah, responsive container, font monospace.
+
+- **Tabel Barang Masuk & Barang Keluar**:
+  - Kolom: Tanggal | Kode | Sparepart | Supplier/Pelanggan | Qty | Harga/Unit | Total
+  - Sort: klik header kolom untuk toggle asc/desc.
+  - Pagination: 10 baris/halaman + info "1–10 dari N" + tombol Prev/Next.
+  - Total Row: fixed di bawah tabel, menampilkan sum Qty + sum Total keseluruhan periode.
+
+- **Export & Direct Download**:
+  - Tombol Export Excel & Export PDF di header (desktop) dan sticky bottom bar (mobile).
+  - **Direct Download**: Unduhan langsung berupa biner Blob dari Next.js BFF (bukan diarahkan ke link Google Drive) untuk menghindari masalah perizinan domain.
+  - **Excel**: 6 sheet — Executive Summary, Barang Masuk, Barang Keluar, Top Sparepart, Top Supplier, Nilai Persediaan.
+  - **PDF**: Format A4 Landscape (`portrait=false`) tanpa gridline (`gridlines=false`) dari spreadsheet GAS dengan gaya profesional (Header oranye rust `#C2410C`, pembatas data abu-abu tipis, format nominal Rupiah).
+
+- **Terminologi Keuangan**:
+  - Field `laba_kotor` dihapus dari seluruh sistem (backend + frontend + types).
+  - Diganti `selisih_arus_kas` dengan disclaimer yang jelas di UI.
